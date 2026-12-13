@@ -25,7 +25,7 @@ idiomatic errors.
 from __future__ import annotations
 
 from .builder import ChannelBuilder, Merge, Stream
-from .call import Response
+from .call import Response, Routed
 from .cell_state import state
 from .codec import ChannelCodec, TypeCodec, ValueCodec
 from .control import Control, StartResult
@@ -49,6 +49,7 @@ __all__ = [
     "Stream",
     "Merge",
     "Response",
+    "Routed",
     "Ctx",
     "SpawnHandle",
     "SpawnResult",

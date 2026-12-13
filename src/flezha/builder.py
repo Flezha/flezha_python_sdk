@@ -13,7 +13,7 @@ for what a type checker cannot see.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Generic, TypeVar
 
@@ -168,6 +168,8 @@ class ChannelSpec:
     call_end: ConsumerEdge | None = None
     """A ``call(...)`` end's chain, applied to each value before it becomes a
     request; its ``tasklet`` is -1, since a call feeds none."""
+    call_routed: bool = False
+    """The call end is routed: each request is a ``Routed`` naming its target."""
     codec: str | None = None
     """The format the relay's API announces for an entry's input or an
     output's value: the named codec, ``custom`` for a callable, else JSON."""
@@ -535,6 +537,7 @@ class Stream(Generic[T]):
         channel: str | None = None,
         answer_channel: str | None = None,
         codec: ChannelCodec | None = None,
+        only: Sequence[str] | None = None,
     ) -> Stream[Response[T, Any]]:
         """End this edge's chain in a call to another relay, and answer the
         edge of its Response channel.
@@ -549,20 +552,31 @@ class Stream(Generic[T]):
         arrives later as a :class:`~flezha.call.Response` on the entry channel
         ``<this channel>.response``, which must feed a tasklet, the calling one
         included. A channel ends in one output or one call.
+
+        With ``only`` and no target, the end is routed: each value is a
+        :class:`~flezha.call.Routed` naming its own relay and entry channel, an
+        instance of one of the factories ``only`` lists (at most 32). A routed
+        call starts no instance.
         """
         spec = self._plug_channel(None)
+        routed = only is not None
+        create = create and not routed
         named = self._builder.channel_codec(spec, codec, None) or "json"
         response = f"{spec.name}.response"
         # The call closes this edge's chain: its transforms and key are the end's.
         self._record(
             spec,
-            call_link(target, factory, deadline_ms, create, channel, answer_channel, response),
+            call_link(
+                target, factory, deadline_ms, create, channel, answer_channel, response, only
+            ),
         )
         spec.call_end = ConsumerEdge(-1, list(self._transforms), self._pending.get("key_by"))
+        spec.call_routed = routed
         if spec.sink is None:
             spec.sink = spec.name
             spec.sink_encode = _codec.channel_encoder(named, spec)
-        return self._builder.input(response, decode=response_decoder(_codec.channel_decoder(named)))
+        decode = response_decoder(_codec.channel_decoder(named), routed)
+        return self._builder.input(response, decode=decode)
 
     def _plug_channel(self, name: str | None) -> ChannelSpec:
         """The channel a plugin end attaches to; an entry channel has none."""

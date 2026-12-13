@@ -193,6 +193,7 @@ class Interpreter:
             "call_factory": {"factory": arg},
             "call_factory_nocreate": {"factory": arg, "create": False},
             "call_deadline": {"target": "pricing"},
+            "call_routed": {"only": [f for f in arg.split(",") if f]},
         }[verb]
         deadline_ms = int(arg) if verb == "call_deadline" else 500
         response = edge.call(**target, deadline_ms=deadline_ms, codec="text")

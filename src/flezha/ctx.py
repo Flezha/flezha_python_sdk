@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar
 
 from . import codec as _codec
 from .builder import DROPPED, ChannelSpec, ClassSpec, ConsumerEdge, TaskNode, apply_transforms
+from .call import Routed
+from .control import Control
 from .errors import FlezhaError, NonRetryableError
 from .identity import stable_id
 from .native import load_extension
@@ -294,6 +296,18 @@ class Ctx(Generic[S, O_contra]):
             b"" if result is None else _codec.plain_payload(result, f"tasklet '{self._node.name}'")
         )
 
+    def callable(self) -> list[dict[str, Any]]:
+        """The channels this relay's routed call ends may reach, as
+        ``tools/list`` on the controller's MCP endpoint gives them (``name``,
+        ``description``, ``inputSchema``), each with its ``factory``,
+        ``channel`` and the ``argument`` holding the request value. Read from
+        the runner's copy, which the controller keeps current, so it never
+        waits; empty for a relay with no routed end."""
+        entries: list[dict[str, Any]] = Control(self._bridge).call(
+            "Relay.callable", self._spec.factory_id
+        )
+        return entries
+
     def spawn_steps(
         self,
         factory_id: str,
@@ -486,6 +500,9 @@ class Ctx(Generic[S, O_contra]):
             # keyed by the chain alone. The core stamps them as calls at settle.
             end = channel.call_end
             for request in apply_transforms(end.transforms, value):
+                if channel.call_routed:
+                    self.outputs.append(self._routed_output(channel, request, metadata))
+                    continue
                 chain_key = None if end.key_by is None else end.key_by(request)
                 self.outputs.append(self._plugin_output(channel, request, chain_key, metadata))
         elif channel.sink is not None:
@@ -568,6 +585,18 @@ class Ctx(Generic[S, O_contra]):
             "metadata": self._meta_list(metadata),
             "payload": channel.sink_encode(value),
         }
+
+    def _routed_output(
+        self,
+        channel: ChannelSpec,
+        routed: Routed,
+        metadata: Mapping[str, Any] | Iterable[tuple[str, Any]] | None,
+    ) -> dict[str, Any]:
+        """A routed request, its route under the keys the core stamps a routed
+        end's target from."""
+        output = self._plugin_output(channel, routed.value, routed.key, metadata)
+        output["metadata"] += [("flz.call", routed.relay), ("flz.call_channel", routed.channel)]
+        return output
 
     def _meta_list(
         self, metadata: Mapping[str, Any] | Iterable[tuple[str, Any]] | None

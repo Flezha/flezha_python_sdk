@@ -125,6 +125,9 @@ class _FakeCore:
         if effects.replaying and unasked:
             raise EffectReplayMismatch(self._tasklet, unasked[0][0], "was never asked for")
 
+    def admin_call(self, verb: str, args: str) -> str:
+        return "[]"
+
     def spawn_request(
         self,
         token: int,

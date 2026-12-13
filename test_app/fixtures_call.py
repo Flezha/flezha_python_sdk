@@ -10,6 +10,7 @@ or ``<request>=error:<code>@<target>/<created>``.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from typing import Any, TypedDict
 
 import flezha
@@ -25,7 +26,7 @@ OUTCOME = "response "
 RESUME = "resume:"
 
 
-def render(response: flezha.Response[str, str]) -> str:
+def render(response: flezha.Response[Any, str]) -> str:
     """One outcome as the line every SDK's fixture writes."""
     outcome = f"ok:{response.value}" if response.error is None else f"error:{response.error.code}"
     created = "true" if response.created else "false"
@@ -74,7 +75,45 @@ def _quote(value: str, ctx: flezha.Ctx[None, Any]) -> None:
 
 @flezha.relay("call_pricing")
 def call_pricing_relay(c: flezha.ChannelBuilder) -> None:
-    c.input("in", codec="text").into(stateless_step("pricing_quote", _quote)).output("quotes")
+    c.input("in", codec="text", description="Prices a request").into(
+        stateless_step("pricing_quote", _quote)
+    ).output("quotes")
+
+
+class RouterAsk:
+    def run(self, value: str, ctx: flezha.Ctx[None, flezha.Routed]) -> None:
+        ctx.emit(flezha.Routed(value.split(":", 1)[0], "in", value))
+
+
+router_ask = flezha.tasklet(RouterAsk, name="router_ask")
+
+
+class RouterAnswer:
+    def run(
+        self, response: flezha.Response[flezha.Routed, str], ctx: flezha.Ctx[None, str]
+    ) -> None:
+        tools = ",".join(entry["name"] for entry in ctx.callable())
+        ctx.emit(
+            f"{render(dataclasses.replace(response, request=response.request.value))} tools={tools}"
+        )
+
+
+router_answer = flezha.tasklet(RouterAnswer, name="router_answer")
+
+
+@flezha.relay("call_router")
+def call_router_relay(c: flezha.ChannelBuilder) -> None:
+    """Routes each ``<relay>:<text>`` turn to that relay's ``in``, which only a
+    ``call_pricing`` relay may be; each outcome line ends with the tools
+    ``ctx.callable()`` reads."""
+    (
+        c.input("in", codec="text")
+        .into(router_ask)
+        .named("route")
+        .call(**CALL, only=["call_pricing"])
+        .into(router_answer)
+        .output("routed")
+    )
 
 
 class OrderPriced:
@@ -196,6 +235,7 @@ ALL: list[flezha.Relay] = [
     call_gateway_relay,
     call_tool_session_steps,
     call_orders_steps,
+    call_router_relay,
 ]
 
 #: The ``relay_api`` fixtures.

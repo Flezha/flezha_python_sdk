@@ -175,10 +175,67 @@ def test_each_request_the_call_chain_makes_leaves_as_a_plugin_output_keyed_by_th
     assert answered_line[2:] == ("answered s1", b"answered s1:hi=ok@s1")
 
 
+class Route:
+    """Names the relay each line goes to, by the line itself."""
+
+    def run(self, line: str, ctx: flezha.Ctx[None, flezha.Routed]) -> None:
+        ctx.emit(flezha.Routed(line, "quote", line, key="eu"))
+
+
+def test_a_routed_end_sends_each_value_where_its_routed_names(fake_core: FakeCore) -> None:
+    @flezha.relay("routed_call")
+    def routed_call(c: flezha.ChannelBuilder) -> None:
+        (
+            c.input("in", codec="text")
+            .into(flezha.tasklet(Route, name="route"))
+            .named("ask")
+            .call(deadline_ms=500, codec="text", only=["pricing"])
+            .map(lambda r: f"{r.request.value}={r.value}")
+            .into(echo)
+        )
+
+    (link,) = graph.to_host_class_decl(routed_call.spec)["channels"][1]["chains"][1]
+    assert link == {
+        "link": "call",
+        "deadline_ms": 500,
+        "create": False,
+        "response": "ask.response",
+        "only": ["pricing"],
+    }
+    deps = deps_for(routed_call, fake_core)
+    (effect,) = answered(wire_work(1, routed_call.factory_id, (0, b"pricing-eu")), deps)["effects"]
+    (output,) = effect["outputs"]
+    assert (output["key"], output["payload"]) == ("eu", b"pricing-eu")
+    assert output["metadata"][-2:] == [("flz.call", "pricing-eu"), ("flz.call_channel", "quote")]
+
+    decode = routed_call.spec.channels[2].decode
+    assert decode is not None
+    envelope = {"call": "c", "target": "pricing-eu", "created": False}
+    response = decode(json.dumps({**envelope, "request": _b64("q"), "value": _b64("ok")}).encode())
+    assert response.request == flezha.Routed("", "", "q")
+
+
+def test_a_tool_call_splits_into_relay_key_and_value() -> None:
+    callable = [
+        {"name": "pricing_quote", "factory": "pricing", "channel": "quote", "argument": None},
+        {"name": "pricing_note", "factory": "pricing", "channel": "note", "argument": "text"},
+    ]
+    args = {"relay": "pricing-eu", "key": "eu", "pair": "EURUSD"}
+    assert flezha.Routed.from_tool(callable, "pricing_quote", args) == flezha.Routed(
+        "pricing-eu", "quote", {"pair": "EURUSD"}, "eu"
+    )
+    note = flezha.Routed.from_tool(callable, "pricing_note", {"relay": "pricing-us", "text": "hi"})
+    assert note == flezha.Routed("pricing-us", "note", "hi")
+    with pytest.raises(FlezhaError) as refused:
+        flezha.Routed.from_tool(callable, "orders_take", {})
+    assert refused.value.code == "relay.not_allowed"
+    assert refused.value.details == {"target": "orders_take", "only": "pricing"}
+
+
 def test_the_reference_call_rows_refuse_or_derive_as_the_fixture_states() -> None:
     conformance = app.module("conformance")
     rows = [row for row in conformance.rows() if row["topology"].startswith("call_")]
-    assert len(rows) == 7
+    assert len(rows) == 8
     table = contract.member("test/fixtures/reference_topologies.txt").read_text().splitlines()
     for row in rows:
         verdict = conformance.judge(row, CHECK_CORE)
