@@ -349,8 +349,11 @@ class Ctx(Generic[S, O_contra]):
         the outside service :meth:`stable_id` as an idempotency key where it
         takes one. ``name`` names the call: a non-empty string of at most 255
         bytes, counted per invocation, so a call of another name added before
-        this one leaves its kept result where it was. One call runs at a time;
-        a concurrent one is refused.
+        this one leaves its kept result where it was. Calls may run side by
+        side, from threads or ``asyncio.gather``; a name still running, or one
+        that already ran beside another call, is refused, so name each call
+        that runs beside another once. Wait for every call before returning:
+        one still running then is not kept.
 
         The result is encoded as an output naming no codec encodes a value
         (bytes as they are, a string as UTF-8, anything else as JSON) and read
@@ -373,7 +376,7 @@ class Ctx(Generic[S, O_contra]):
         try:
             value = fn()
         except BaseException:
-            self._bridge.effect_release(self._token, self._item)
+            self._bridge.effect_release(self._token, self._item, name)
             raise
         return self._effect_finish(name, status, value, codec)
 
@@ -386,7 +389,7 @@ class Ctx(Generic[S, O_contra]):
         try:
             value = await fn()
         except BaseException:
-            self._bridge.effect_release(self._token, self._item)
+            self._bridge.effect_release(self._token, self._item, name)
             raise
         # The keep waits for the controller, so it waits off the event loop.
         return await asyncio.to_thread(self._effect_finish, name, status, value, codec)
@@ -405,13 +408,13 @@ class Ctx(Generic[S, O_contra]):
                 else _codec.plain_payload(value, f"effect '{name}'")
             )
         except BaseException:
-            self._bridge.effect_release(self._token, self._item)
+            self._bridge.effect_release(self._token, self._item, name)
             raise
         if status == "unrecorded":
-            self._bridge.effect_release(self._token, self._item)
+            self._bridge.effect_release(self._token, self._item, name)
             return _effect_decode(encoded, codec)
         with _effect_refusals():
-            first = self._bridge.effect_end(self._token, self._item, encoded)
+            first = self._bridge.effect_end(self._token, self._item, name, encoded)
         return _effect_decode(encoded if first is None else first, codec)
 
     # -- what the dispatcher collects ---------------------------------------

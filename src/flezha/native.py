@@ -260,14 +260,14 @@ class Core:
         status, kept = self._call("effect_begin", token, item, name)
         return str(status), kept
 
-    def effect_end(self, token: int, item: int, payload: bytes) -> bytes | None:
+    def effect_end(self, token: int, item: int, name: str, payload: bytes) -> bytes | None:
         """Keep a ``run`` begin's encoded result; waits for the controller.
         ``None`` keeps this result; otherwise the result kept first."""
-        return self._call("effect_end", token, item, payload)
+        return self._call("effect_end", token, item, name, payload)
 
-    def effect_release(self, token: int, item: int) -> None:
-        """End a begun effect without keeping anything. Never waits."""
-        self._call("effect_release", token, item)
+    def effect_release(self, token: int, item: int, name: str) -> None:
+        """End the begun effect ``name`` without keeping anything. Never waits."""
+        self._call("effect_release", token, item, name)
 
     def admin_call(self, verb: str, args: str) -> str:
         return str(self._call("admin_call", verb, args))

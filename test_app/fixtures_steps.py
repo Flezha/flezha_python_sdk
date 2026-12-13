@@ -238,10 +238,10 @@ sync_durable_steps = flezha.relay("sync_durable_steps", run="steps", durable="re
 
 # -- effect_block_steps ------------------------------------------------------
 #
-# The one tasklet calls an outside function through ``ctx.effect``, then blocks
-# until released. The input names a file the function appends one line to per
-# run, so a SIGKILL after the effect and a resume on a released runner shows
-# whether the function ran again.
+# The one tasklet makes two outside calls side by side through ``ctx.effect``,
+# the second blocking in its function until released. The input names a file
+# each function appends one line to per run, so a SIGKILL after the first was
+# kept and a resume on a released runner shows whether either ran again.
 
 
 def count_run(path: str) -> str:
@@ -251,8 +251,14 @@ def count_run(path: str) -> str:
 
 
 async def _effect_block(value: str, ctx: flezha.Ctx[None, Any]) -> None:
-    ctx.effect("model", lambda: count_run(value))
-    await block_until_released()
+    async def model() -> str:
+        return count_run(value)
+
+    async def search() -> str:
+        await block_until_released()
+        return count_run(value)
+
+    await asyncio.gather(ctx.effect("model", model), ctx.effect("search", search))
 
 
 effect_block = stateless_step("effect_block", _effect_block)

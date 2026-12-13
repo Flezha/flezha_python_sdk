@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any, Generic, TypeVar
@@ -68,14 +69,17 @@ class EffectReplayMismatch(AssertionError):
 @dataclass(slots=True)
 class _Effects:
     """One input's effect results, by ``(name, ordinal)``, and the invocation's
-    count of each name, the call whose function is running, and what a replay
-    asked for."""
+    count of each name, the ordinal of each call whose function is running, the
+    names that ran beside another call, and what a replay asked for. ``lock``
+    guards it: calls may run side by side from several threads."""
 
     kept: dict[tuple[str, int], bytes] = field(default_factory=dict)
     replaying: bool = False
     ordinals: dict[str, int] = field(default_factory=dict)
-    running: tuple[str, int] | None = None
+    running: dict[str, int] = field(default_factory=dict)
+    beside: set[str] = field(default_factory=set)
     asked: set[tuple[str, int]] = field(default_factory=set)
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 @dataclass(slots=True)
@@ -164,31 +168,35 @@ class _FakeCore:
         if not name or len(name.encode()) > _MAX_EFFECT_NAME:
             raise FlezhaError("effect.bad_name", {"name": repr(name)})
         effects = self._effects
-        if effects.running is not None:
-            raise FlezhaError("effect.nested", {"name": name})
-        ordinal = effects.ordinals.get(name, 0)
-        effects.ordinals[name] = ordinal + 1
-        key = (name, ordinal)
-        effects.asked.add(key)
-        if key in effects.kept:
-            return "kept", effects.kept[key]
-        if effects.replaying:
-            raise EffectReplayMismatch(self._tasklet, name, "ran its function")
-        effects.running = key
-        return "run", None
+        with effects.lock:
+            if name in effects.running or name in effects.beside:
+                raise FlezhaError("effect.nested", {"name": name})
+            if effects.running:
+                effects.beside.update(effects.running, [name])
+            ordinal = effects.ordinals.get(name, 0)
+            effects.ordinals[name] = ordinal + 1
+            key = (name, ordinal)
+            effects.asked.add(key)
+            if key in effects.kept:
+                return "kept", effects.kept[key]
+            if effects.replaying:
+                raise EffectReplayMismatch(self._tasklet, name, "ran its function")
+            effects.running[name] = ordinal
+            return "run", None
 
-    def effect_end(self, token: int, item: int, payload: bytes) -> bytes | None:
+    def effect_end(self, token: int, item: int, name: str, payload: bytes) -> bytes | None:
         """Keep a live input's result, as the controller does."""
         del token, item
         effects = self._effects
-        assert effects.running is not None, "an end follows a begin that runs"
-        effects.kept[effects.running] = payload
-        effects.running = None
+        with effects.lock:
+            assert name in effects.running, "an end follows a begin that runs"
+            effects.kept[(name, effects.running.pop(name))] = payload
         return None
 
-    def effect_release(self, token: int, item: int) -> None:
+    def effect_release(self, token: int, item: int, name: str) -> None:
         del token, item
-        self._effects.running = None
+        with self._effects.lock:
+            self._effects.running.pop(name, None)
 
 
 class TaskletTestHarness(Generic[S]):

@@ -5,6 +5,8 @@ reaches outside some other way fails naming the effect, and the refusals."""
 from __future__ import annotations
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -124,14 +126,51 @@ def test_a_bad_name_is_refused_without_a_retry(name: str) -> None:
     assert getattr(caught.value, "non_retryable", False)
 
 
-def test_an_effect_inside_an_effect_is_refused() -> None:
+def test_a_call_of_a_name_still_running_is_refused() -> None:
     @tasklet(name="effect_nested")
     class Nested:
         def run(self, _: str, ctx: Ctx[None, Any]) -> None:
-            ctx.effect("outer", lambda: ctx.effect("inner", lambda: 1))
+            ctx.effect("outer", lambda: ctx.effect("outer", lambda: 1))
 
     with pytest.raises(FlezhaError) as caught:
         TaskletTestHarness(Nested).feed("q")
+    assert caught.value.code == "effect.nested"
+
+
+@tasklet(name="effect_beside")
+class Beside:
+    """Two calls from threads that wait for each other, so they run side by side."""
+
+    def run(self, _: str, ctx: Ctx[None, Any]) -> None:
+        both = threading.Barrier(2, timeout=10)
+
+        def call(name: str) -> Any:
+            return ctx.effect(name, lambda: (both.wait(), model(name))[1])
+
+        with ThreadPoolExecutor(2) as pool:
+            for answer in pool.map(call, ["beside-model", "beside-tool"]):
+                ctx.emit(answer)
+
+
+def test_calls_run_side_by_side_and_a_replay_is_served_them() -> None:
+    harness: TaskletTestHarness[None] = TaskletTestHarness(Beside)
+    live = harness.feed("q")
+    replayed = harness.feed("q", replay=True)
+
+    assert CALLS["beside-model"] == CALLS["beside-tool"] == 1, "the replay ran no function"
+    assert live.outputs == replayed.outputs
+    assert [answer["answer"] for answer in live.outputs] == ["beside-model", "beside-tool"]
+
+
+def test_a_name_that_ran_beside_another_is_refused() -> None:
+    @tasklet(name="effect_again")
+    class Again:
+        def run(self, _: str, ctx: Ctx[None, Any]) -> None:
+            ctx.effect("outer", lambda: ctx.effect("inner", lambda: 1))
+            ctx.effect("inner", lambda: 2)
+
+    with pytest.raises(FlezhaError) as caught:
+        TaskletTestHarness(Again).feed("q")
     assert caught.value.code == "effect.nested"
 
 
