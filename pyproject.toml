@@ -25,12 +25,12 @@ classifiers = [
     "Topic :: System :: Distributed Computing",
     "Typing :: Typed",
 ]
-dependencies = ["msgpack>=1.0"]
+dependencies = ["msgpack>=1.2.3"]
 
 [project.optional-dependencies]
 # Every adapter is optional: the codec protocol ships dataclass support, which
 # needs nothing, and imports none of these unconditionally.
-pydantic = ["pydantic>=2.0"]
+pydantic = ["pydantic>=2.4"]
 attrs = ["attrs>=23.1"]
 # The asyncio executor uses uvloop when it is installed and the stdlib loop
 # when it is not; neither is required to run.
@@ -52,7 +52,7 @@ dev = [
     "pytest==9.1.1",
     "pytest-cov==7.1.0",
     "pyright==1.1.411",
-    "msgpack>=1.0",
+    "msgpack>=1.2.3",
     "ruff==0.16.5",
 ]
 
