@@ -4,7 +4,7 @@ The Flezha Python SDK — a poll host over `flz_core`, the runner kernel the
 Rust, Java, Node, Ruby, PHP, Elixir and Go SDKs also drive.
 
 [Flezha](https://github.com/flezha/flezha) runs many lightweight, composable workers called relays
-in one distributed and durable runtime.
+in a distributed and durable runtime.
 
 **Support tier:**
 [tier 2](https://github.com/flezha/flezha/blob/main/docs/public/publishing/maturity.md#sdk-python),
