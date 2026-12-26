@@ -323,11 +323,17 @@ class _Host:
         must not keep the runner alive forever — and the flag is raised after
         the join so a worker spawned late still leaves.
         """
-        undrained = self._pool.join(time.monotonic() + self._drain_s)
+        deadline = time.monotonic() + self._drain_s
+        undrained = self._pool.join(deadline)
         self._stopping = True
+        undrained += self._join_after_workers(deadline)
         _report_undrained(undrained, self._drain_s)
         log_notices(self._core.take_notices())
         return undrained
+
+    def _join_after_workers(self, deadline: float) -> int:
+        """Join what outlives the workers; answer how many outlived the deadline."""
+        return 0
 
 
 class ThreadExecutor(_Host):
@@ -383,13 +389,16 @@ class AsyncioExecutor(_Host):
         self._loop: asyncio.AbstractEventLoop | None = None
         self._ready = threading.Event()
         self._room = threading.Semaphore(QUEUE_DEPTH)
+        # Apart from the workers: the loop runs what they hand it, so it ends
+        # only after the last of them has left.
+        self._loop_pool = _Pool()
 
     @property
     def name(self) -> str:
         return "asyncio"
 
     def start(self) -> AsyncioExecutor:
-        self._pool.spawn("flezha-loop", self._run_loop)
+        self._loop_pool.spawn("flezha-loop", self._run_loop)
         if not self._ready.wait(timeout=10.0):
             raise FlezhaError(
                 "runtime.executor_unavailable",
@@ -398,7 +407,14 @@ class AsyncioExecutor(_Host):
         self._start_pool()
         return self
 
+    @property
+    def size(self) -> int:
+        return super().size + self._loop_pool.alive()
+
     # -- internals ---------------------------------------------------------
+
+    def _join_after_workers(self, deadline: float) -> int:
+        return self._loop_pool.join(deadline)
 
     def _spawn_worker(self, name: str, *, grown: bool) -> None:
         """A fetcher, or for a grown seat a fetch-and-run thread: a stalled loop
