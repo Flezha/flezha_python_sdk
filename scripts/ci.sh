@@ -13,7 +13,7 @@
 # controller and the contract set. Nothing here builds the core, and nothing
 # here needs a checkout of it.
 #
-#   scripts/ci.sh --core <dir|url> [--version 0.1.1]
+#   scripts/ci.sh --core <dir|url> [--version 0.2.0]
 #
 # The interpreter is `FLEZHA_PYTHON` (default python3). A free-threaded one runs
 # every tier against the release's free-threaded wheel for its version.
@@ -27,7 +27,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 CORE=""
-VERSION="0.1.1"
+VERSION="0.2.0"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --core)    CORE="$2"; shift 2 ;;
